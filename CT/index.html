@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Camila Trujillo ✨</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #03020a; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<script>
+const NAME = 'Camila Trujillo';
+
+const c = document.getElementById('c');
+const x = c.getContext('2d');
+const sky = document.createElement('canvas');     // vía láctea pre-renderizada
+const nameCv = document.createElement('canvas');  // nombre con su brillo
+const maskCv = document.createElement('canvas');  // para revelar el nombre
+
+let W, H, DPR, K, D;
+let twinkles = [], trail = [], shooting = [], glints = [];
+let path = [], pathLen = 0, crossFrom = 0, crossTo = 0, flyDur = 6;
+let nameBox = {};
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = v => Math.max(0, Math.min(1, v));
+const prog = (t, a, d) => clamp((t - a) / d);
+const smooth = v => v * v * (3 - 2 * v);
+function gauss() {
+  let u = 0, v = 0;
+  while (!u) u = Math.random();
+  while (!v) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+/* ============ VÍA LÁCTEA ============ */
+const BAND_ANGLE = -0.5;
+
+function buildSky() {
+  D = Math.ceil(Math.hypot(W, H)) + 40;
+  sky.width = D; sky.height = D;
+  const s = sky.getContext('2d');
+  s.fillStyle = '#03020a'; s.fillRect(0, 0, D, D);
+
+  s.save();
+  s.translate(D / 2, D / 2); s.rotate(BAND_ANGLE);
+  const bw = D * 0.11;
+  const toSky = (px, py) => [
+    D / 2 + px * Math.cos(BAND_ANGLE) - py * Math.sin(BAND_ANGLE),
+    D / 2 + px * Math.sin(BAND_ANGLE) + py * Math.cos(BAND_ANGLE)
+  ];
+
+  // resplandor de la banda
+  s.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 110; i++) {
+    const bx = rnd(-D / 2, D / 2), by = gauss() * bw * 0.55, r = rnd(bw * 0.5, bw * 1.5);
+    const center = 1 - Math.abs(bx) / (D / 2);
+    const warm = Math.random() < 0.15 + 0.55 * center;
+    const col = warm ? '255,214,190' : (Math.random() < 0.5 ? '140,140,255' : '195,125,230');
+    const g = s.createRadialGradient(bx, by, 0, bx, by, r);
+    g.addColorStop(0, `rgba(${col},${0.03 + 0.045 * center})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    s.fillStyle = g; s.fillRect(bx - r, by - r, 2 * r, 2 * r);
+  }
+
+  // montón de estrellas, más densas en la banda
+  const n = Math.floor(D * D / 70);
+  for (let i = 0; i < n; i++) {
+    const inBand = Math.random() < 0.6;
+    const px = rnd(-D / 2, D / 2), py = inBand ? gauss() * bw * 0.6 : rnd(-D / 2, D / 2);
+    const sz = Math.random() < 0.97 ? rnd(0.4, 1.1) : rnd(1.1, 1.8);
+    const h = Math.random();
+    const col = h < 0.15 ? '255,215,195' : h < 0.3 ? '195,210,255' : '255,255,255';
+    s.fillStyle = `rgba(${col},${rnd(0.2, 0.85)})`;
+    s.fillRect(px, py, sz, sz);
+  }
+
+  // franjas de polvo oscuro en el centro de la banda
+  s.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < 80; i++) {
+    const bx = rnd(-D / 2, D / 2), by = gauss() * bw * 0.16, r = rnd(bw * 0.15, bw * 0.5);
+    s.save(); s.translate(bx, by); s.scale(1, rnd(0.25, 0.5));
+    const g = s.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, 'rgba(3,2,10,0.3)'); g.addColorStop(1, 'rgba(3,2,10,0)');
+    s.fillStyle = g; s.fillRect(-r, -r, 2 * r, 2 * r);
+    s.restore();
+  }
+
+  // algunas estrellas brillantes con halo suave
+  s.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 45; i++) {
+    const px = rnd(-D / 2, D / 2), py = Math.random() < 0.5 ? gauss() * bw : rnd(-D / 2, D / 2), r = rnd(3, 7);
+    const g = s.createRadialGradient(px, py, 0, px, py, r);
+    g.addColorStop(0, 'rgba(255,255,255,.8)'); g.addColorStop(0.3, 'rgba(220,220,255,.18)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    s.fillStyle = g; s.fillRect(px - r, py - r, 2 * r, 2 * r);
+  }
+  s.restore();
+
+  // estrellas que titilan (se dibujan en vivo)
+  twinkles = [];
+  for (let i = 0; i < 160; i++) {
+    const inBand = Math.random() < 0.5;
+    const [sx, sy] = toSky(rnd(-D / 2, D / 2), inBand ? gauss() * bw * 0.7 : rnd(-D / 2, D / 2));
+    twinkles.push({ x: sx, y: sy, r: rnd(0.6, 1.5), sp: rnd(0.6, 2), ph: rnd(0, 7) });
+  }
+}
+
+function drawSky(t) {
+  x.save();
+  x.translate(W / 2, H / 2);
+  x.rotate(t * 0.0025);            // el cielo gira muy lento
+  x.translate(-D / 2, -D / 2);
+  x.drawImage(sky, 0, 0);
+  for (const s of twinkles) {
+    const a = 0.15 + 0.6 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph)) ** 3;
+    x.fillStyle = `rgba(255,250,255,${a})`;
+    x.beginPath(); x.arc(s.x, s.y, s.r, 0, 7); x.fill();
+  }
+  x.restore();
+}
+
+function drawShooting(dt) {
+  if (Math.random() < 0.0025) {
+    const ang = rnd(0.35, 0.65);
+    shooting.push({ x: rnd(0, W), y: rnd(-40, H * 0.25), vx: Math.cos(ang) * 700, vy: Math.sin(ang) * 700, life: 1 });
+  }
+  for (let i = shooting.length - 1; i >= 0; i--) {
+    const s = shooting[i];
+    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * 1.1;
+    if (s.life <= 0) { shooting.splice(i, 1); continue; }
+    const ex = s.x - s.vx * 0.1, ey = s.y - s.vy * 0.1;
+    const g = x.createLinearGradient(s.x, s.y, ex, ey);
+    g.addColorStop(0, `rgba(255,245,255,${s.life * 0.8})`); g.addColorStop(1, 'rgba(255,200,240,0)');
+    x.strokeStyle = g; x.lineWidth = 1.5;
+    x.beginPath(); x.moveTo(s.x, s.y); x.lineTo(ex, ey); x.stroke();
+  }
+}
+
+/* ============ NOMBRE ============ */
+function buildName() {
+  let fs = Math.min(W * 0.085, H * 0.14);
+  const font = f => `${f}px "Segoe Script", "Lucida Handwriting", "Brush Script MT", cursive`;
+  const tctx = nameCv.getContext('2d');
+  tctx.font = font(fs);
+  let tw = tctx.measureText(NAME).width;
+  if (tw > W * 0.82) { fs *= W * 0.82 / tw; tctx.font = font(fs); tw = tctx.measureText(NAME).width; }
+
+  const cw = tw + fs * 1.6, ch = fs * 2.4;
+  nameCv.width = maskCv.width = Math.ceil(cw * DPR);
+  nameCv.height = maskCv.height = Math.ceil(ch * DPR);
+  const n = nameCv.getContext('2d');
+  n.setTransform(DPR, 0, 0, DPR, 0, 0);
+  n.font = font(fs); n.textAlign = 'center'; n.textBaseline = 'middle';
+
+  // brillo exterior suave
+  n.shadowColor = 'rgba(255,110,190,.55)'; n.shadowBlur = fs * 0.35;
+  n.fillStyle = 'rgba(255,225,240,.9)';
+  n.fillText(NAME, cw / 2, ch / 2);
+  // capa nítida con degradado
+  n.shadowColor = 'rgba(255,255,255,.5)'; n.shadowBlur = fs * 0.06;
+  const g = n.createLinearGradient(cw / 2 - tw / 2, 0, cw / 2 + tw / 2, 0);
+  g.addColorStop(0, '#ffd6ec'); g.addColorStop(0.5, '#ffffff'); g.addColorStop(1, '#e2d4ff');
+  n.fillStyle = g;
+  n.fillText(NAME, cw / 2, ch / 2);
+
+  nameBox = { x: W / 2 - cw / 2, y: H / 2 - ch / 2, w: cw, h: ch, left: W / 2 - tw / 2, tw, fs };
+}
+
+let revealX = -1e9, revealDone = 0;
+function drawName(t) {
+  const nb = nameBox;
+  const feather = nb.fs * 1.2;
+  const r = clamp((revealX - nb.left + feather) / (nb.tw + feather * 2));
+  if (r <= 0) return;
+  if (r >= 1 && !revealDone) revealDone = t;
+
+  // velo oscuro muy suave detrás, solo para dar contraste
+  x.save();
+  x.translate(W / 2, H / 2); x.scale(1, 0.32);
+  const vr = nb.tw * 0.62;
+  const vg = x.createRadialGradient(0, 0, 0, 0, 0, vr);
+  vg.addColorStop(0, `rgba(3,2,10,${0.38 * r})`); vg.addColorStop(1, 'rgba(3,2,10,0)');
+  x.fillStyle = vg; x.beginPath(); x.arc(0, 0, vr, 0, 7); x.fill();
+  x.restore();
+
+  const breathe = revealDone ? 0.9 + 0.1 * Math.sin((t - revealDone) * 1.1) : 1;
+  if (r >= 1) {
+    x.globalAlpha = breathe;
+    x.drawImage(nameCv, nb.x, nb.y, nb.w, nb.h);
+    x.globalAlpha = 1;
+  } else {
+    // revela de izquierda a derecha siguiendo a la libélula, con borde difuminado
+    const m = maskCv.getContext('2d');
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    m.globalCompositeOperation = 'source-over';
+    m.clearRect(0, 0, maskCv.width, maskCv.height);
+    m.drawImage(nameCv, 0, 0);
+    m.setTransform(DPR, 0, 0, DPR, 0, 0);
+    m.globalCompositeOperation = 'destination-in';
+    const edge = revealX - nb.x;
+    const g = m.createLinearGradient(edge - feather, 0, edge, 0);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    m.fillStyle = g; m.fillRect(0, 0, nb.w, nb.h);
+    x.drawImage(maskCv, nb.x, nb.y, nb.w, nb.h);
+  }
+
+  // destellos ocasionales sobre las letras
+  if (revealDone && Math.random() < 0.012)
+    glints.push({ x: nb.left + rnd(0.05, 0.95) * nb.tw, y: H / 2 + rnd(-0.25, 0.25) * nb.fs, life: 1 });
+  for (let i = glints.length - 1; i >= 0; i--) {
+    const g = glints[i];
+    g.life -= 0.012;
+    if (g.life <= 0) { glints.splice(i, 1); continue; }
+    const a = Math.sin(g.life * Math.PI), s = nb.fs * 0.18 * a;
+    x.strokeStyle = `rgba(255,255,255,${0.8 * a})`; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(g.x - s, g.y); x.lineTo(g.x + s, g.y); x.moveTo(g.x, g.y - s); x.lineTo(g.x, g.y + s); x.stroke();
+  }
+}
+
+/* ============ LIBÉLULA ============ */
+// recorrido de entrada: entra, da una vuelta y cruza por el centro
+const WAYPOINTS = [
+  [-0.08, 0.84], [0.1, 0.7], [0.2, 0.44], [0.13, 0.24], [0.03, 0.36],
+  [0.08, 0.5], [0.2, 0.5], [0.5, 0.49], [0.8, 0.5], [0.88, 0.4]
+];
+const CROSS_FROM = 5, CROSS_TO = 8;
+const T_FLY = 1.6;
+
+function buildPath() {
+  const P = WAYPOINTS.map(([a, b]) => [a * W, b * H]);
+  const pts = [P[0], ...P, P[P.length - 1]];
+  path = []; pathLen = 0;
+  let prev = null;
+  for (let i = 1; i < pts.length - 2; i++) {
+    if (i - 1 === CROSS_FROM) crossFrom = pathLen;
+    if (i - 1 === CROSS_TO) crossTo = pathLen;
+    const [p0, p1, p2, p3] = [pts[i - 1], pts[i], pts[i + 1], pts[i + 2]];
+    for (let k = 0; k < 60; k++) {
+      const u = k / 60, u2 = u * u, u3 = u2 * u;
+      const q = [0, 1].map(j => 0.5 * (2 * p1[j] + (-p0[j] + p2[j]) * u +
+        (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * u2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * u3));
+      if (prev) pathLen += Math.hypot(q[0] - prev[0], q[1] - prev[1]);
+      path.push({ x: q[0], y: q[1], s: pathLen });
+      prev = q;
+    }
+  }
+  const end = P[P.length - 1];
+  pathLen += Math.hypot(end[0] - prev[0], end[1] - prev[1]);
+  path.push({ x: end[0], y: end[1], s: pathLen });
+  flyDur = Math.min(7.5, Math.max(5, pathLen / (Math.max(W, H) * 0.3)));
+}
+
+function pathAt(s) {
+  let lo = 0, hi = path.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; path[m].s < s ? lo = m : hi = m; }
+  const a = path[lo], b = path[hi], f = (s - a.s) / ((b.s - a.s) || 1);
+  return [a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f];
+}
+
+const fly = { x: -100, y: -100, vx: 0, vy: 0, head: 0 };
+
+function updateDragonfly(t, dt) {
+  const u = (t - T_FLY) / flyDur;
+  if (u < 1) {
+    // recorrido de entrada (empieza suave)
+    const s = pathLen * (u < 0.08 ? u * u / 0.16 : u - 0.04) / 0.96;
+    const [px, py] = pathAt(Math.max(0, s));
+    if (dt > 0) { fly.vx = (px - fly.x) / dt; fly.vy = (py - fly.y) / dt; }
+    fly.x = px; fly.y = py;
+    if (s >= crossFrom && s <= crossTo + 40) revealX = Math.max(revealX, px);
+    return s >= crossFrom && s <= crossTo;
+  }
+  revealX = 1e9;
+  // vuelo libre por toda la pantalla: persigue un punto que se mueve
+  const tf = t - T_FLY - flyDur;
+  const tx = W / 2 + W * 0.42 * Math.sin(tf * 0.23 + 1.1) + W * 0.05 * Math.sin(tf * 0.9);
+  const ty = H / 2 + H * 0.38 * Math.sin(tf * 0.31 + 3.4) + H * 0.05 * Math.cos(tf * 1.2);
+  const dx = tx - fly.x, dy = ty - fly.y, dist = Math.hypot(dx, dy) || 1;
+  const sp = Math.min(Math.max(W, H) * 0.22, dist * 1.4);
+  const k = Math.min(1, dt * 1.6);
+  fly.vx += (dx / dist * sp - fly.vx) * k;
+  fly.vy += (dy / dist * sp - fly.vy) * k;
+  fly.x += fly.vx * dt; fly.y += fly.vy * dt;
+  return false;
+}
+
+/* ---- interacción: clic en la libélula ---- */
+let flyClock = 0, pauseUntil = 0, hearts = [];
+
+function hitFly(e) {
+  return flyClock >= T_FLY && Math.hypot(e.clientX - fly.x, e.clientY - fly.y) < Math.max(40, 70 * K);
+}
+
+addEventListener('pointerdown', e => {
+  if (!hitFly(e)) return;
+  pauseUntil = performance.now() / 1000 - start / 1000 + 1;   // se queda 1 segundo
+  for (let i = 0; i < 16; i++) {
+    const a = rnd(-Math.PI, 0), v = rnd(40, 130);
+    hearts.push({ x: fly.x, y: fly.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20,
+      s: rnd(5, 11) * Math.max(0.8, K), hue: rnd(330, 356), life: 1, rot: rnd(-0.4, 0.4), ph: rnd(0, 7) });
+  }
+});
+addEventListener('pointermove', e => { c.style.cursor = hitFly(e) ? 'pointer' : 'default'; });
+
+function heartPath(s) {
+  x.beginPath();
+  x.moveTo(0, s * 0.35);
+  x.bezierCurveTo(-s * 0.1, s * 0.25, -s * 0.55, 0, -s * 0.5, -s * 0.25);
+  x.bezierCurveTo(-s * 0.45, -s * 0.55, -s * 0.05, -s * 0.55, 0, -s * 0.25);
+  x.bezierCurveTo(s * 0.05, -s * 0.55, s * 0.45, -s * 0.55, s * 0.5, -s * 0.25);
+  x.bezierCurveTo(s * 0.55, 0, s * 0.1, s * 0.25, 0, s * 0.35);
+}
+
+function drawHearts(t, dt) {
+  for (let i = hearts.length - 1; i >= 0; i--) {
+    const h = hearts[i];
+    h.vx *= 1 - dt * 1.5; h.vy = h.vy * (1 - dt * 1.5) - 25 * dt;   // frenan y suben flotando
+    h.x += h.vx * dt; h.y += h.vy * dt; h.life -= dt / 1.6;
+    if (h.life <= 0) { hearts.splice(i, 1); continue; }
+    const pop = Math.min(1, (1 - h.life) * 8);                       // aparecen con un pequeño "pop"
+    x.save();
+    x.translate(h.x + Math.sin(t * 4 + h.ph) * 3, h.y);
+    x.rotate(h.rot + Math.sin(t * 3 + h.ph) * 0.2);
+    x.scale(pop, pop);
+    x.globalAlpha = Math.min(1, h.life * 1.5);
+    x.shadowColor = `hsla(${h.hue},100%,70%,.8)`; x.shadowBlur = 8;
+    x.fillStyle = `hsl(${h.hue},100%,${72 + 10 * Math.sin(t * 5 + h.ph)}%)`;
+    heartPath(h.s); x.fill();
+    x.restore();
+  }
+}
+
+function drawDragonfly(t, dt, crossing, bob = 0) {
+  if (flyClock < T_FLY) return;
+  if (Math.hypot(fly.vx, fly.vy) > 5) {
+    let d = Math.atan2(fly.vy, fly.vx) - fly.head;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    fly.head += d * Math.min(1, dt * 8);
+  }
+
+  // estela de luz (más intensa al cruzar el nombre)
+  const tx = fly.x - Math.cos(fly.head) * 50 * K, ty = fly.y - Math.sin(fly.head) * 50 * K;
+  const nPart = crossing ? 3 : 1;
+  for (let i = 0; i < nPart; i++)
+    trail.push({ x: tx + rnd(-3, 3), y: ty + rnd(-3, 3), vx: rnd(-12, 12), vy: rnd(-8, 16),
+      life: 1, decay: crossing ? 0.55 : 0.9, s: rnd(0.8, crossing ? 2.2 : 1.6),
+      hue: crossing ? rnd(320, 360) : rnd(180, 290) });
+
+  x.globalCompositeOperation = 'lighter';
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const p = trail[i];
+    p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt * p.decay;
+    if (p.life <= 0) { trail.splice(i, 1); continue; }
+    x.fillStyle = `hsla(${p.hue},100%,78%,${p.life * 0.7})`;
+    x.beginPath(); x.arc(p.x, p.y, p.s * p.life, 0, 7); x.fill();
+  }
+  x.globalCompositeOperation = 'source-over';
+
+  x.save();
+  x.translate(fly.x, fly.y + bob); x.rotate(fly.head); x.scale(K, K);
+
+  // brillo alrededor
+  const halo = x.createRadialGradient(0, 0, 0, 0, 0, 70);
+  halo.addColorStop(0, 'rgba(170,220,255,.18)'); halo.addColorStop(1, 'rgba(170,220,255,0)');
+  x.fillStyle = halo; x.beginPath(); x.arc(0, 0, 70, 0, 7); x.fill();
+
+  // alas
+  const wings = [[-1.35, 60, 10, 0], [1.35, 60, 10, 0], [-1.8, 54, 11, 0.8], [1.8, 54, 11, 0.8]];
+  for (const [ang, len, wid, ph] of wings) {
+    const sc = 0.45 + 0.55 * Math.abs(Math.sin(t * 38 + ph));
+    x.save();
+    x.translate(Math.abs(ang) > 1.5 ? -4 : 3, 0);
+    x.rotate(ang); x.scale(sc, 1);
+    const g = x.createLinearGradient(0, 0, len, 0);
+    g.addColorStop(0, 'rgba(150,230,255,.5)');
+    g.addColorStop(0.55, 'rgba(205,165,255,.32)');
+    g.addColorStop(1, 'rgba(255,170,225,.22)');
+    x.fillStyle = g;
+    x.beginPath(); x.ellipse(len / 2, 0, len / 2, wid, 0, 0, 7); x.fill();
+    x.strokeStyle = 'rgba(225,245,255,.55)'; x.lineWidth = 0.8; x.stroke();
+    x.restore();
+  }
+
+  // cola
+  for (let i = 0; i < 10; i++) {
+    const sx = -8 - i * 5.3, sy = Math.sin(t * 3 + i * 0.4) * i * 0.2;
+    x.fillStyle = `hsl(${185 + i * 10},85%,${58 - i * 2}%)`;
+    x.beginPath(); x.ellipse(sx, sy, 3.4, 2.5 - i * 0.1, 0, 0, 7); x.fill();
+  }
+  // tórax, cabeza y ojos
+  x.fillStyle = 'hsl(190,85%,58%)';
+  x.beginPath(); x.ellipse(0, 0, 9, 6, 0, 0, 7); x.fill();
+  x.fillStyle = 'hsl(270,80%,68%)';
+  x.beginPath(); x.arc(12, 0, 5.3, 0, 7); x.fill();
+  x.fillStyle = '#d4ffff';
+  x.beginPath(); x.arc(14, -3.4, 2.8, 0, 7); x.arc(14, 3.4, 2.8, 0, 7); x.fill();
+  x.restore();
+}
+
+/* ============ BUCLE ============ */
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  c.width = W * DPR; c.height = H * DPR;
+  c.style.width = W + 'px'; c.style.height = H + 'px';
+  K = Math.min(W, H) / 850;
+  buildSky(); buildName(); buildPath();
+}
+
+let last = performance.now(), start = last;
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05); last = now;
+  const t = (now - start) / 1000;
+  x.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  drawSky(t);
+  drawShooting(dt);
+  // mientras está pausada (tras un clic) la libélula flota en su sitio
+  const paused = t < pauseUntil;
+  let crossing = false;
+  if (!paused) { flyClock += dt; crossing = updateDragonfly(flyClock, dt); }
+  drawName(t);
+  drawDragonfly(t, dt, crossing, paused ? Math.sin(t * 7) * 3 * K : 0);
+  drawHearts(t, dt);
+
+  // entrada desde la oscuridad
+  const dark = 1 - smooth(prog(t, 0, 2.2));
+  if (dark > 0) { x.fillStyle = `rgba(3,2,10,${dark})`; x.fillRect(0, 0, W, H); }
+
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', resize);
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
